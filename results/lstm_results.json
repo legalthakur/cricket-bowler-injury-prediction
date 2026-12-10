@@ -1,0 +1,17 @@
+{
+  "sequence_length": 5,
+  "threshold": 0.6441188454627991,
+  "validation_roc_auc": 0.611209037347227,
+  "validation_pr_auc": 0.04658857814512705,
+  "test_roc_auc": 0.590360209352444,
+  "test_pr_auc": 0.0929550417725361,
+  "test_precision": 0.08733624454148471,
+  "test_recall": 0.3225806451612903,
+  "test_f1": 0.13745704467353953,
+  "test_balanced_accuracy": 0.550473779632607,
+  "tn": 734,
+  "fp": 209,
+  "fn": 42,
+  "tp": 20,
+  "epochs_run": 8
+}

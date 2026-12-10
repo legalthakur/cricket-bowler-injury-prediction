@@ -1,0 +1,316 @@
+\documentclass[10pt,conference]{IEEEtran}
+\usepackage[utf8]{inputenc}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{cite}
+\usepackage{url}
+\usepackage{array}
+\usepackage{balance}
+
+\begin{document}
+
+\title{Predicting Injury Risk in Cricket Bowlers Using Match Workload Data}
+
+\author{
+\IEEEauthorblockN{Ajay Kumar Singh}
+\IEEEauthorblockA{School of Computing\\
+Dublin City University\\
+Dublin, Ireland\\
+ajaykumar.singh2@mail.dcu.ie}
+\and
+\IEEEauthorblockN{Prashant Kumar Sengar}
+\IEEEauthorblockA{School of Computing\\
+Dublin City University\\
+Dublin, Ireland\\
+prashantkumar.sengar2@mail.dcu.ie}
+}
+
+\maketitle
+
+\begin{abstract}
+Cricket-bowling injury data are highly imbalanced, longitudinal, and vulnerable to information leakage. This study evaluates whether match-history variables can support injury-risk estimation using 10,704 observations from 61 players between 1997 and 2025, including 238 injury-labelled matches (2.22\%). We construct pre-match workload and recovery features using only earlier observations, including acute and chronic workload, coupled and decoupled acute:chronic workload ratios (ACWR), exponentially weighted workload ratios, rolling overs, rest days, and prior injury history. Five cost-sensitive classifiers are evaluated with a 2024--2025 future holdout and five-fold StratifiedGroupKFold validation by player. The validation-selected random forest obtains future-holdout ROC-AUC 0.572 and PR-AUC 0.087; a player-cluster bootstrap gives 95\% intervals of 0.494--0.646 and 0.062--0.145, respectively. Validation-fitted Platt scaling reduces its Brier score from 0.109 to 0.059 but does not improve ranking, showing that discrimination and probability calibration are distinct. The best unseen-player ROC-AUC is 0.684, and a leakage-controlled LSTM obtains future-holdout ROC-AUC 0.590 and PR-AUC 0.093. Episode-level Cox modelling, SHAP analysis, feature ablation, and cost-sensitive thresholding provide complementary but exploratory evidence. Results show limited predictive signal in match-level workload alone and support the need for clinically adjudicated outcomes plus training, biomechanical, recovery, weather, and pitch data before deployment.
+\end{abstract}
+
+\begin{IEEEkeywords}
+cricket injury, workload, ACWR, imbalanced classification, temporal validation, LSTM, survival analysis, SHAP
+\end{IEEEkeywords}
+
+\section{Introduction}
+Fast bowling repeatedly exposes the lumbar spine and lower limbs to high mechanical loading, and bowling workload has therefore been studied as a potentially modifiable injury-risk factor \cite{dennis,gabbett}. Injury prediction is nevertheless difficult because injury is multifactorial, positive events are rare, and available datasets often contain only coarse match-level exposure rather than clinical or training data. A further problem is evaluation leakage: random splits can allow later observations from the same player to influence earlier predictions, and rolling workload features may accidentally include the match being predicted.
+
+This work addresses four research questions: (RQ1) Are match format and workload statistically associated with injury labels? (RQ2) How well do classical models generalise to future matches and previously unseen players? (RQ3) Does a sequence model improve on tabular classifiers? (RQ4) What cautious insights can be obtained from survival analysis and model explainability?
+
+The project includes a dataset audit, leakage-controlled feature engineering based on earlier matches, future and unseen-player validation, comparison of five tabular models and an LSTM, episode-level survival analysis, SHAP interpretation, player-cluster bootstrap intervals, probability calibration, feature ablation, and a decision-threshold experiment. The principal technical contribution is not a claim of deployment-ready accuracy, but a reproducible evaluation design that exposes how leakage, class imbalance, repeated-player observations, probability miscalibration, and temporal distribution shift affect apparent performance.
+
+\section{Related Work}
+\subsection{Cricket Injury Surveillance and Bowling Workload}
+Cricket injury research is sensitive to how an ``injury'' is defined. The international cricket surveillance consensus distinguishes match time-loss, general time-loss, medical-attention, player-reported, and imaging-abnormality outcomes, and recommends reporting multiple definitions where possible \cite{orchardconsensus}. This distinction matters because a binary label attached to a match is not automatically equivalent to a clinically confirmed incident injury. Studies also differ in whether exposure is measured per match, delivery, player-day, or season, which complicates direct comparison.
+
+Prospective cricket studies nevertheless provide evidence that bowling exposure is associated with later injury. Dennis et al. linked fast-bowling workload to injury incidence in elite bowlers \cite{dennis}. Orchard et al. subsequently reported tissue-specific relationships: high acute match workload was associated with tendon injury, whereas a greater medium-term workload could appear protective, illustrating that workload--injury relationships may be nonlinear and dependent on the prediction window \cite{orchardpatterns}. In English county cricket, Alway et al. found that large seven-day delivery counts were associated with lumbar stress fracture, particularly among younger fast bowlers \cite{alway}. Biomechanical work further indicates that lumbar bone-stress injury cannot be explained by workload alone, because bowling technique and individual mechanical loading also contribute to risk \cite{alwaytechnique}.
+
+A systematic review by Constable et al. found substantial variation in the way cricket bowling demand is quantified. Frequency and duration were commonly reported, but direct measures of intensity and mechanical force were limited, and the generic term ``workload'' often combined non-equivalent exposures \cite{constable}. Impellizzeri et al. distinguish external load, representing work performed, from internal load, representing the athlete's physiological and psychological response \cite{impellizzeri}. Match overs are therefore a useful and reproducible external-load proxy, but they omit delivery intensity, run-up speed, training and net bowling, strength work, wellness, and internal-load responses.
+
+\subsection{Workload Ratios and Causal Interpretation}
+The training--injury prevention paradox proposes that abrupt workload increases may elevate risk, while appropriately developed chronic capacity may improve tolerance \cite{gabbett}. Hulin et al. represented this relationship through the acute:chronic workload ratio (ACWR) \cite{hulin}. However, ratio measures can create mathematical coupling, unstable values when the denominator is small, and ambiguity because the same ratio can arise from different acute and chronic loads. Impellizzeri et al. argued that observed ACWR associations do not establish that manipulating the ratio will causally reduce injuries \cite{impellizzeripitifalls}. We therefore analyse coupled, decoupled, and exponentially weighted workload summaries as exploratory features rather than treating a fixed ACWR range as a clinical ``safe zone.''
+
+\subsection{Machine Learning for Injury-Risk Prediction}
+Machine-learning injury studies combine small event counts, repeated athlete observations, heterogeneous injury definitions, and severe class imbalance. A systematic review by Van Eetvelde et al. found that tree ensembles, support-vector machines, and neural networks were frequently used, but highlighted the need for stronger methodology and clearer interpretation \cite{vaneetvelde}. Bullock et al. later reported substantial concerns in the conduct and reporting of sports injury prediction models, including limited sample sizes, incomplete validation, and optimistic performance estimates \cite{bullock}. A recent scoping review similarly found that tree-based models often ranked highly, but logistic regression sometimes matched or exceeded them; clinical utility was restricted by broad prediction windows, small datasets, and inconsistent outcome definitions \cite{leckey}.
+
+These findings motivate several choices in the present study. Temporal holdout testing evaluates performance on later seasons rather than relying on a random split; player-grouped validation tests transfer to unseen players; and thresholds are selected without consulting the final test period. Because injuries form only 2.22\% of observations, precision--recall analysis is emphasised over accuracy and interpreted alongside ROC-AUC, recall, precision, F1, and balanced accuracy \cite{saito}. Tree ensembles \cite{breiman,xgboost,lightgbm,catboost} are compared with logistic regression rather than assumed to be superior. The LSTM is treated as an exploratory sequence model \cite{lstm}; Cox and Kaplan--Meier methods provide a complementary time-to-event view \cite{cox,kaplan}; and SHAP is used to explain model behaviour without assigning causal meaning to feature attributions \cite{shap}.
+
+\section{Dataset and Research Design}
+\subsection{Dataset}
+The public Kaggle dataset ``Workload Based Injury Score for Bowlers'' contains 10,704 match-level records for 61 players \cite{kaggle}. Variables include player identifier, bowler type, match format, overs, match date, binary injury label, an injury-prone score, and a workload score. There are 238 positive injury labels (2.22\%). The date range is 29 November 1997 to 2 October 2025. No missing values or exact duplicate rows were present in the supplied raw file.
+
+\subsection{Dataset Scope and Construct Validity}
+The dataset is a secondary, curated source rather than a prospective medical surveillance system. Its documentation does not state which consensus injury definition was used, who assigned the label, whether diagnosis was clinically verified, the anatomical site or severity, the date of symptom onset, the period of absence, or whether the event was new or recurrent. It is also unclear whether an injury-labelled row denotes an injury occurring during that match, immediately after it, or within a later risk window. The target should therefore be interpreted as the dataset's supplied injury indicator, not as a validated diagnosis or an estimate of a player's true clinical risk.
+
+The supplied \texttt{injury\_prone} and \texttt{workload\_score} variables are derived scores whose construction is not documented. The injury-prone value is constant within each player and could encode player identity or information derived from the full career, creating a potential shortcut for the model. It is excluded from primary prediction. Current-match overs and workload score are also excluded because they would not be available before the match being predicted. Previous workload score is retained only as a lagged historical variable, and conclusions are framed around reproducible past-match features.
+
+Match records capture only competitive bowling listed in the dataset. They omit training and net deliveries, warm-ups, domestic or club exposure not represented in the source, delivery intensity, GPS and accelerometer load, strength training, recovery status, sleep, travel, pitch and weather conditions, age, maturation, technique, prior diagnosis, and rehabilitation. Overs also provide an imperfect intensity measure because a nominal over does not describe run-up speed, ball velocity, effort, or mechanical loading. Exposure misclassification is therefore likely.
+
+The analysis contains repeated observations from only 61 players and 238 positive rows. Observations from the same player are correlated, while the positive class is too small for highly flexible models to be estimated with confidence. Injury prevalence also changes across historical periods, producing temporal distribution shift. These properties motivate player-grouped and chronological evaluation, but they do not remove uncertainty or guarantee transfer to other competitions, age groups, female players, amateur cricket, or future seasons.
+
+\begin{table*}[t]
+\caption{Principal Dataset Limitations and Their Analytical Consequences}
+\centering
+\begin{tabular}{p{0.22\textwidth}p{0.70\textwidth}}
+\toprule
+Limitation & Consequence for interpretation and modelling\\
+\midrule
+Undocumented injury definition and timing & The model predicts the supplied binary label; it cannot estimate a clinically standardised diagnosis, severity, or exact future injury window.\\
+Derived injury-prone and workload scores & Potential target or identity leakage; injury-prone and current-match workload score are excluded from primary models.\\
+Match-only overs as exposure & Training load, intensity, biomechanics, recovery, and contextual stressors are unobserved, causing exposure misclassification and omitted-variable bias.\\
+61 players and 238 positive records & High sampling uncertainty, unstable thresholds, limited deep-learning capacity, and restricted subgroup analysis.\\
+Repeated longitudinal observations & Random row splits would be optimistic; temporal and player-grouped validation are required.\\
+No independent external cohort & Performance cannot be assumed to generalise beyond the represented players, periods, and competitions.\\
+\bottomrule
+\end{tabular}
+\label{tab:limitations}
+\end{table*}
+
+\begin{table}[t]
+\caption{Dataset Summary}
+\centering
+\begin{tabular}{lr}
+\toprule
+Records & 10,704\\
+Players & 61\\
+Injury-labelled records & 238\\
+Injury prevalence & 2.22\%\\
+ODI / T20I / Test records & 5,210 / 3,177 / 2,317\\
+Date range & 1997--2025\\
+\bottomrule
+\end{tabular}
+\label{tab:data}
+\end{table}
+
+\subsection{Statistical Analysis}
+A chi-square test evaluates association between match format and injury label. A Welch two-sample t-test compares workload-score means because equal variances are not assumed. These tests establish association only.
+
+\subsection{Feature Engineering}
+For each player, observations are ordered by date and row identifier. Calendar-day windows exclude the current date using left-closed rolling windows. The seven-day acute workload is
+\begin{equation}
+AW_p(t)=\sum_{d\in[t-7,t)}\mathrm{overs}_p(d),
+\end{equation}
+and 28-day chronic workload is expressed as a weekly average,
+\begin{equation}
+CW_p(t)=\frac{1}{4}\sum_{d\in[t-28,t)}\mathrm{overs}_p(d).
+\end{equation}
+Coupled and decoupled ratios are
+\begin{equation}
+ACWR_c(t)=\frac{AW_p(t)}{CW_p(t)+\epsilon},
+\end{equation}
+\begin{equation}
+ACWR_d(t)=\frac{AW_p(t)}{\frac{1}{3}\sum_{d\in[t-28,t-7)}\mathrm{overs}_p(d)+\epsilon}.
+\end{equation}
+Additional variables include three- and five-match mean overs, seven- and 28-match exponentially weighted mean workloads, EWMA ratio, seven-day monotony and strain proxies, days since the previous match, prior match count, prior injury count/rate, previous workload score, and cyclical month encoding. Match-level `overs' and `workload\_score' for the current match are excluded from primary prediction.
+
+\subsection{Validation and Metrics}
+The primary temporal design uses matches before 2022 for training (7,757 records; 121 injuries), 2022--2023 for threshold selection (1,942; 55 injuries), and 2024--2025 for final testing (1,005; 62 injuries). This evaluates distribution shift into the future. A second five-fold StratifiedGroupKFold analysis keeps each player in only one test fold, evaluating generalisation to unseen players. Preprocessing is fitted within each training split.
+
+Class weights address imbalance. Thresholds are selected on validation predictions by maximum F1; the test set is not used for configuration. Primary metrics are PR-AUC, ROC-AUC, precision, recall, F1, and balanced accuracy.
+
+\subsection{Models}
+We evaluate logistic regression, random forest, XGBoost, LightGBM, and CatBoost. The random forest uses 150 trees, maximum depth eight, minimum leaf size four, and balanced subsample weights. The boosting models use shallow trees, learning rate 0.05, class weighting derived from the training split, fixed random seeds, and single-threaded execution for reproducibility. Hyperparameters were specified before inspecting the future test results rather than exhaustively tuned against that period. A sequence model uses the preceding five matches to predict the sixth. Imputation and standardisation are fitted only on training-sequence timesteps. The LSTM contains 24 hidden units, dropout 0.2, weighted binary cross-entropy, Adam optimisation, and early stopping based on validation PR-AUC.
+
+For survival analysis, one row is created per injury-free spell. A spell ends at injury or at the last observed match. Kaplan--Meier curves compare pacers and non-pacers. A Cox model uses player-clustered robust standard errors and the covariates pacer and standardised coupled ACWR.
+
+SHAP explains the evaluated temporal random forest. A cost analysis assigns illustrative costs of 10 units to a false negative and one unit to a false positive. These are not financial estimates.
+
+\section{Results}
+\subsection{Exploratory Findings}
+The class distribution is shown in Fig.~\ref{fig:eda}. Injury label and format are associated ($\chi^2=50.638$, $p=1.01\times10^{-11}$). Mean workload score is 16.116 for healthy-labelled matches and 21.435 for injury-labelled matches (Welch $t=3.732$, $p=2.36\times10^{-4}$). These differences do not demonstrate causality and partly use variables unavailable for a genuinely pre-match forecast.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../figures/eda_summary.png}
+\caption{Observed injury rate by format and workload-score distribution.}
+\label{fig:eda}
+\end{figure}
+
+\subsection{Classical Models}
+Table~\ref{tab:temporal} reports the future holdout. Random forest has the highest validation PR-AUC and is therefore the pre-specified selected model. Its test ROC-AUC is 0.572 and PR-AUC is 0.087. At the validation-selected threshold, recall is 0.258 and precision is 0.069. LightGBM has the highest test F1 (0.159), but selecting it after observing test results would be test-set overfitting.
+
+\begin{table*}[t]
+\caption{Future Holdout Results (Threshold Selected on 2022--2023 Validation Data)}
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcccccccc}
+\toprule
+Model & Val. PR-AUC & Test ROC-AUC & Test PR-AUC & Precision & Recall & F1 & Bal. Acc. & Threshold\\
+\midrule
+Random Forest & \textbf{0.0495} & 0.5723 & 0.0873 & 0.0693 & 0.2581 & 0.1092 & 0.5150 & 0.342\\
+XGBoost & 0.0495 & 0.5629 & \textbf{0.0993} & 0.0909 & 0.0806 & 0.0855 & 0.5138 & 0.650\\
+Logistic Regression & 0.0476 & 0.5704 & 0.0789 & 0.0000 & 0.0000 & 0.0000 & 0.4899 & 0.831\\
+CatBoost & 0.0457 & 0.5531 & 0.0842 & 0.0867 & 0.2742 & 0.1318 & 0.5422 & 0.581\\
+LightGBM & 0.0408 & 0.5509 & 0.0953 & 0.1098 & 0.2903 & \textbf{0.1593} & \textbf{0.5677} & 0.555\\
+\bottomrule
+\end{tabular}}
+\label{tab:temporal}
+\end{table*}
+
+Unseen-player results are shown in Table~\ref{tab:group}. CatBoost produces the highest ROC-AUC (0.6844), while logistic regression has the highest PR-AUC (0.0492). Both are only modestly above the overall prevalence baseline of 0.0222.
+
+\begin{table}[t]
+\caption{Five-Fold Unseen-Player Validation}
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lcccc}
+\toprule
+Model & ROC-AUC & PR-AUC & Recall & F1\\
+\midrule
+Logistic Regression & 0.6782 & \textbf{0.0492} & 0.2731 & 0.1045\\
+CatBoost & \textbf{0.6844} & 0.0491 & 0.1555 & \textbf{0.1053}\\
+XGBoost & 0.6826 & 0.0455 & \textbf{0.3487} & 0.1047\\
+LightGBM & 0.6479 & 0.0449 & 0.2563 & 0.0978\\
+Random Forest & 0.6745 & 0.0447 & 0.2353 & 0.1015\\
+\bottomrule
+\end{tabular}}
+\label{tab:group}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../figures/model_validation_comparison.png}
+\caption{PR-AUC under future and unseen-player evaluation. Dashed lines show injury prevalence.}
+\label{fig:models}
+\end{figure}
+
+\subsection{Uncertainty, Calibration, and Feature Sensitivity}
+Player-cluster bootstrap resampling preserves within-player dependence when estimating uncertainty on the future holdout. For the selected random forest, the 95\% interval is 0.494--0.646 for ROC-AUC and 0.062--0.145 for PR-AUC. The intervals are wide and overlap chance-level discrimination for ROC-AUC, so small differences between algorithms should not be over-interpreted.
+
+The class-weighted random forest is also poorly calibrated. Its mean predicted probability is 0.265 while observed future prevalence is 0.0617, producing a Brier score of 0.109. Platt scaling fitted only on 2022--2023 validation predictions reduces the future Brier score to 0.0587 and mean predicted probability to 0.030. This is close to the validation-prevalence baseline Brier score of 0.0590, but it underestimates the higher test prevalence. Calibration therefore improves numerical probability error without resolving temporal prevalence shift.
+
+Table~\ref{tab:ablation} reports a predefined random-forest ablation. Workload-only variables are insufficient (test ROC-AUC 0.475, PR-AUC 0.064). History and context perform better, while the combined feature set gives the strongest future ranking. Removing the undocumented lagged workload score changes test PR-AUC from 0.087 to 0.078, indicating that the reported signal is not solely driven by that variable.
+
+\begin{table}[t]
+\caption{Random-Forest Feature Ablation on the Future Holdout}
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lccc}
+\toprule
+Configuration & Val. PR-AUC & Test ROC-AUC & Test PR-AUC\\
+\midrule
+History and context & 0.0467 & 0.5602 & 0.0749\\
+Workload only & 0.0330 & 0.4755 & 0.0638\\
+All except previous workload score & \textbf{0.0553} & 0.5594 & 0.0777\\
+All features & 0.0495 & \textbf{0.5723} & \textbf{0.0873}\\
+\bottomrule
+\end{tabular}}
+\label{tab:ablation}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../figures/random_forest_calibration.png}
+\caption{Future-test calibration before and after Platt scaling fitted on the validation period.}
+\label{fig:calibration}
+\end{figure}
+
+\subsection{Sequential Model}
+The LSTM stops after eight epochs. It obtains validation ROC-AUC 0.611 and PR-AUC 0.0466. On the future test set, ROC-AUC is 0.590, PR-AUC 0.0930, precision 0.0873, recall 0.3226, and F1 0.1375. The LSTM does not provide compelling evidence of superiority; its higher recall is accompanied by 209 false positives.
+
+\subsection{Exploratory Survival Analysis}
+The reconstructed data contain 257 injury-free spells: 238 events and 19 right-censored spells. Median observed spell duration is 22 matches for pacers and 27 for non-pacers. The log-rank test gives $\chi^2=5.725$, $p=0.0167$. In the cluster-robust Cox model, pacer status has HR 1.494 (95\% CI 1.043--2.140, $p=0.0286$), and each one-standard-deviation increase in coupled ACWR has HR 1.226 (95\% CI 1.050--1.432, $p=0.0099$). These estimates are exploratory and not causal.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../figures/kaplan_meier_bowler_type.png}
+\caption{Kaplan--Meier injury-free spell estimates by bowler type.}
+\label{fig:km}
+\end{figure}
+
+\subsection{Explainability and Decision Thresholds}
+SHAP values for the evaluated random forest identify pacer status, EWMA ratio, match format, seasonal variables, rolling overs, coupled ACWR, and rest days as influential features (Fig.~\ref{fig:shap}). These are model attributions, not biological effects.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../figures/shap_beeswarm_random_forest.png}
+\caption{SHAP summary for the temporal random forest on a fixed sample of future test records.}
+\label{fig:shap}
+\end{figure}
+
+With false-negative and false-positive costs of 10 and one units, respectively, validation selects threshold 0.62. On the future test set, default threshold 0.50 costs 611 units, while threshold 0.62 costs 617 units. The estimated cost therefore worsens by 0.98\%, demonstrating that threshold policies may not transfer under temporal distribution shift.
+
+\balance
+\section{Discussion}
+The results show that using more complex models does not automatically improve prediction. Group-aware evaluation indicates modest ranking signal across unseen players, while future performance is weakened by increasing injury prevalence and likely dataset shift. Wide player-bootstrap intervals show that algorithm rankings are uncertain, and calibration analysis shows that class-weighted output scores should not be interpreted directly as clinical probabilities. The LSTM also remains weak, suggesting that the sequence length and number of positive events are insufficient for stable deep learning.
+
+The workload variables remain useful for exploratory analysis. However, match records omit training deliveries, GPS acceleration, bowling intensity, sleep, previous diagnoses, rehabilitation, age, body composition, pitch hardness, soil moisture, weather, travel, and team selection effects. The positive survival association for ACWR should therefore be interpreted as a dataset-level association, not a treatment rule.
+
+The difference between validation-selected and test-best models is important. LightGBM appears stronger on some test metrics, but changing the selected model after examining the test set would compromise the evaluation. Retaining the original selection provides a more defensible experiment. Similarly, the failed cost-threshold transfer is reported rather than hidden.
+
+\section{Limitations, Ethics, and Reproducibility}
+The primary limitation is target validity. The supplied injury label cannot be mapped to a consensus clinical definition, anatomical diagnosis, severity grade, or precise prediction horizon. Consequently, apparent model error may reflect label ambiguity as well as weak prediction. Derived source variables may also contain information assembled after the event; excluding injury-prone and current-match variables reduces this risk but cannot establish the provenance of the remaining label.
+
+Second, exposure measurement is incomplete. Match overs are not equivalent to total bowling load or tissue stress, and the absence of training, intensity, biomechanical, wellness, and medical variables creates substantial omitted-variable bias. Associations between workload features and injury labels must therefore not be interpreted as causal effects or as instructions to manipulate ACWR. SHAP values describe how the fitted model uses recorded variables, not how changing those variables would alter biological risk.
+
+Third, statistical uncertainty remains high. Only 238 positive observations are available, they are clustered within 61 players, and event prevalence differs across time periods. Player-cluster bootstrap intervals and validation-fitted calibration quantify part of this uncertainty, but they do not replace repeated prospective evaluation, subgroup analysis, decision-curve analysis, or independent external validation. Point estimates remain sensitive to the split, threshold, and random seed. The validation-selected threshold's failure and the calibrated model's prevalence underestimation demonstrate that operational policies can be unstable under distribution shift.
+
+Fourth, the survival reconstruction simplifies recurrent injury processes. Injury-free spells are created from match rows rather than medical follow-up time; censoring is assumed to occur at the last recorded match; and the model includes only two covariates. Player-clustered robust errors address within-player dependence partly, but proportional-hazards assumptions, competing risks, time-varying confounding, and informative censoring require more extensive investigation.
+
+The study must not be used for diagnosis, employment decisions, player selection, or automated restriction of participation. Public player names appear in the source, but names and identifiers are excluded from modelling and results are reported in aggregate. Any future deployment would require ethics review, clinically adjudicated outcomes, data-governance controls, subgroup fairness analysis, prospective validation, and human oversight.
+
+All notebooks use fixed random seeds, project-relative paths, saved result files, and executed outputs. The repository separates EDA, feature engineering, classical modelling, LSTM, episode-level survival analysis, and SHAP/cost sensitivity. Empirical values in this manuscript were regenerated from the supplied dataset and executed notebooks; no performance values were invented. Responsibility for verifying authorship, individual contributions, and compliance with DCU policy remains with the submitting students.
+
+\section{Conclusion}
+Match-level workload history provides limited but non-zero information about supplied cricket injury labels. Under rigorous future and unseen-player validation, PR-AUC remains low, bootstrap uncertainty is substantial, and the raw class-weighted probabilities are poorly calibrated; no model is deployment-ready. The main value of the project is the leakage-controlled design, complementary future and unseen-player tests, sensitivity and calibration analysis, episode-based survival data, and transparent reporting of successful and unsuccessful experiments. Future work should obtain medically adjudicated labels and integrate training, biomechanics, GPS, recovery, pitch, soil, weather, and travel variables in prospective multi-team studies.
+
+\section*{Author Contributions}
+Ajay Kumar Singh coordinated the final data and methodology audit, verified consistency between executed notebooks and reported results, revised the critical analysis and manuscript, and integrated the final repository deliverable. Prashant Kumar Sengar developed the initial dataset workflow, workload features, classical and sequence-model experiments, survival analysis, explainability analysis, and first manuscript draft. Both students contributed to project planning, debugging, interpretation, and final review. The detailed contribution statement in the repository should be read together with the Git history.
+
+\section*{Acknowledgment}
+The authors thank Professor Tom\'as Ward, School of Computing, Dublin City University, for academic supervision, feedback, and guidance on aligning the final deliverable with the practicum assessment criteria.
+
+\section*{Generative AI Usage Disclosure}
+Generative AI tools were used in this project. Their use was limited to: (1) reviewing Python code for possible errors, reproducibility issues, and clearer organisation in the feature-engineering, model-training, LSTM, survival-analysis, and explainability notebooks; (2) assisting with LaTeX formatting, table layout, and figure placement; and (3) editorial support for clarity, grammar, and structure in the Introduction, Related Work, Dataset and Research Design, Discussion, Limitations, and Conclusion sections. The authors executed and checked all notebooks, verified the reported numerical results against saved outputs, checked the cited sources, and retained responsibility for the research design, interpretation, final wording, and submission. Generative AI was not used to create the dataset, fabricate experimental results, or replace the authors' academic judgement.
+
+\begin{thebibliography}{99}
+\bibitem{dennis} R. Dennis, R. Farhart, C. Goumas, and J. Orchard, ``Bowling workload and the risk of injury in elite cricket fast bowlers,'' \emph{J. Sci. Med. Sport}, vol. 6, no. 3, pp. 359--367, 2003.
+\bibitem{gabbett} T. J. Gabbett, ``The training--injury prevention paradox: should athletes be training smarter and harder?'' \emph{Br. J. Sports Med.}, vol. 50, no. 5, pp. 273--280, 2016.
+\bibitem{hulin} B. T. Hulin, T. J. Gabbett, D. W. Lawson, P. Caputi, and J. A. Sampson, ``The acute:chronic workload ratio predicts injury,'' \emph{Br. J. Sports Med.}, vol. 50, no. 4, pp. 231--236, 2016.
+\bibitem{impellizzeri} F. M. Impellizzeri, S. M. Marcora, and A. J. Coutts, ``Internal and external training load: 15 years on,'' \emph{Int. J. Sports Physiol. Perform.}, vol. 14, no. 2, pp. 270--273, 2019.
+\bibitem{impellizzeripitifalls} F. M. Impellizzeri, M. S. Tenan, T. Kempton, A. Novak, and A. J. Coutts, ``Acute:chronic workload ratio: conceptual issues and fundamental pitfalls,'' \emph{Int. J. Sports Physiol. Perform.}, vol. 15, no. 6, pp. 907--913, 2020.
+\bibitem{orchardconsensus} J. W. Orchard et al., ``International consensus statement on injury surveillance in cricket: a 2016 update,'' \emph{Br. J. Sports Med.}, vol. 50, no. 20, pp. 1245--1251, 2016.
+\bibitem{orchardpatterns} J. W. Orchard, P. Blanch, J. Paoloni, A. Kountouris, K. Sims, J. J. Orchard, and P. Brukner, ``Cricket fast bowling workload patterns as risk factors for tendon, muscle, bone and joint injuries,'' \emph{Br. J. Sports Med.}, vol. 49, no. 16, pp. 1064--1068, 2015.
+\bibitem{alway} P. Alway, K. Brooke-Wavell, B. Langley, M. King, and N. Peirce, ``Incidence and prevalence of lumbar stress fracture in English County Cricket fast bowlers, association with bowling workload and seasonal variation,'' \emph{BMJ Open Sport Exerc. Med.}, vol. 5, no. 1, e000529, 2019.
+\bibitem{alwaytechnique} P. Alway, P. Felton, K. Brooke-Wavell, N. Peirce, and M. King, ``Cricket fast bowling technique and lumbar bone stress injury,'' \emph{Med. Sci. Sports Exerc.}, vol. 53, no. 3, pp. 581--589, 2021.
+\bibitem{constable} M. Constable, D. Wundersitz, R. Bini, and M. Kingsley, ``Quantification of the demands of cricket bowling and the relationship to injury risk: a systematic review,'' \emph{BMC Sports Sci. Med. Rehabil.}, vol. 13, no. 1, art. 109, 2021.
+\bibitem{vaneetvelde} H. Van Eetvelde, L. D. Mendon\c{c}a, C. Ley, R. Seil, and T. Tischer, ``Machine learning methods in sport injury prediction and prevention: a systematic review,'' \emph{J. Exp. Orthop.}, vol. 8, no. 1, art. 27, 2021.
+\bibitem{bullock} G. S. Bullock, J. Mylott, T. Hughes, K. F. Nicholson, R. D. Riley, and G. S. Collins, ``Just how confident can we be in predicting sports injuries? A systematic review of the methodological conduct and performance of existing musculoskeletal injury prediction models in sport,'' \emph{Sports Med.}, vol. 52, no. 10, pp. 2469--2482, 2022.
+\bibitem{leckey} C. Leckey, N. van Dyk, C. Doherty, A. Lawlor, and E. Delahunt, ``Machine learning approaches to injury risk prediction in sport: a scoping review with evidence synthesis,'' \emph{Br. J. Sports Med.}, vol. 59, no. 7, pp. 491--500, 2025.
+\bibitem{saito} T. Saito and M. Rehmsmeier, ``The precision-recall plot is more informative than the ROC plot when evaluating binary classifiers on imbalanced datasets,'' \emph{PLoS ONE}, vol. 10, no. 3, e0118432, 2015.
+\bibitem{breiman} L. Breiman, ``Random forests,'' \emph{Machine Learning}, vol. 45, pp. 5--32, 2001.
+\bibitem{xgboost} T. Chen and C. Guestrin, ``XGBoost: A scalable tree boosting system,'' in \emph{Proc. ACM KDD}, 2016, pp. 785--794.
+\bibitem{lightgbm} G. Ke et al., ``LightGBM: A highly efficient gradient boosting decision tree,'' in \emph{Proc. NeurIPS}, 2017, pp. 3146--3154.
+\bibitem{catboost} L. Prokhorenkova, G. Gusev, A. Vorobev, A. V. Dorogush, and A. Gulin, ``CatBoost: unbiased boosting with categorical features,'' in \emph{Proc. NeurIPS}, 2018, pp. 6638--6648.
+\bibitem{lstm} S. Hochreiter and J. Schmidhuber, ``Long short-term memory,'' \emph{Neural Computation}, vol. 9, no. 8, pp. 1735--1780, 1997.
+\bibitem{cox} D. R. Cox, ``Regression models and life-tables,'' \emph{J. Royal Stat. Soc. B}, vol. 34, no. 2, pp. 187--220, 1972.
+\bibitem{kaplan} E. L. Kaplan and P. Meier, ``Nonparametric estimation from incomplete observations,'' \emph{J. Amer. Stat. Assoc.}, vol. 53, no. 282, pp. 457--481, 1958.
+\bibitem{shap} S. M. Lundberg and S.-I. Lee, ``A unified approach to interpreting model predictions,'' in \emph{Proc. NeurIPS}, 2017, pp. 4765--4774.
+\bibitem{kaggle} P. Pratyush, ``Workload Based Injury Score for Bowlers,'' Kaggle dataset. [Online]. Available: \url{https://www.kaggle.com/datasets/pratyush38/workload-based-injury-score-for-bowlers}. Accessed: Jul. 2026.
+\end{thebibliography}
+
+\end{document}

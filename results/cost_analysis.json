@@ -1,0 +1,22 @@
+{
+  "model": "Random Forest",
+  "false_negative_cost_units": 10,
+  "false_positive_cost_units": 1,
+  "threshold_selected_on": "validation",
+  "optimal_threshold": 0.61,
+  "test_default_threshold_cost": 617.0,
+  "test_optimized_threshold_cost": 623.0,
+  "test_cost_reduction_percent": -0.9724473257698542,
+  "default_confusion_matrix": {
+    "tn": 906,
+    "fp": 37,
+    "fn": 58,
+    "tp": 4
+  },
+  "optimized_confusion_matrix": {
+    "tn": 940,
+    "fp": 3,
+    "fn": 62,
+    "tp": 0
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "episodes": 257,
+  "events": 238,
+  "censored": 19,
+  "logrank_chi_square": 5.725132000526794,
+  "logrank_p_value": 0.01672377937838787,
+  "median_duration_pacer": 22.0,
+  "median_duration_non_pacer": 27.0
+}
